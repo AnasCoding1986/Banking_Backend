@@ -1,0 +1,118 @@
+const transactionModel = require('../Models/transaction.model');
+const ledgerModel = require('../Models/ledger.model');
+const accountModel = require('../Models/account.model');
+const emailService = require('../services/email.service');
+const mongoose = require('mongoose');
+
+// Controller for creating a new transaction
+/*
+create a new transaction
+10 steps
+1. Validate request
+2. Validate idempotency Key
+3. Check Account Status
+4. Derive Sender Balace from ledger
+5. Craete Transaction with pending status
+6. Create Debit Entry in Ledger
+7. Create Credit Entry in Ledger
+8. Update Transaction Status to Completed
+9. Commit MongoDB Session
+10. Sending Email Notification to User
+*/
+
+async function createTransactionController(req, res) {
+    const { fromAccount, toAccount, amount, idempotencyKey } = req.body;
+    if (!fromAccount || !toAccount || !amount || !idempotencyKey) {
+        return res.status(400).json({ message: 'From account, to account, amount, and idempotency key are required' });
+    }
+    const fromAccountData = await accountModel.findById({
+        _id: fromAccount
+    });
+    const toAccountData = await accountModel.findById({
+        _id: toAccount
+    });
+    if (!fromAccountData || !toAccountData) {
+        return res.status(404).json({ message: 'From account or to account not found' });
+    }
+
+    const isTransactionExist = await transactionModel.findOne({
+        idempotencyKey: idempotencyKey
+    });
+
+    if (isTransactionExist) {
+        if (isTransactionExist.status === 'pending') {
+            return res.status(409).json({ message: 'Transaction is already in progress' });
+        } 
+
+        if (isTransactionExist.status === 'completed') {
+            return res.status(200).json({ message: 'Transaction already completed', transaction: isTransactionExist });
+        }
+
+        if (isTransactionExist.status === 'failed') {
+            return res.status(409).json({ message: 'Transaction has already failed' });
+        }
+
+        if (isTransactionExist.status === 'reversed') {
+            return res.status(409).json({ message: 'Transaction has already been reversed' });
+        }
+    }
+
+    // Check account status
+    if (fromAccountData.status !== 'active' || toAccountData.status !== 'active') {
+        return res.status(400).json({ message: 'From account or to account is not active' });
+    }
+
+    // Derive sender balance from ledger
+    const senderBalance = await fromAccountData.getBalance();
+    if (senderBalance < amount) {
+        return res.status(400).json({ message: 'Insufficient balance in from account' });
+    }
+
+    // Create transaction with pending status
+    const session = await mongoose.startSession();
+    session.startTransaction();
+
+    const transaction = await transactionModel.create([{
+        fromAccount,
+        toAccount,
+        amount,
+        idempotencyKey,
+        status: 'pending'
+    }], { session });
+
+    const debitLedgerEntry = await ledgerModel.create([{
+        account: fromAccount,
+        amount,
+        transaction: transaction[0]._id,
+        type: 'debit'
+    }], { session });
+
+    const creditLedgerEntry = await ledgerModel.create([{
+        account: toAccount,
+        amount,
+        transaction: transaction[0]._id,
+        type: 'credit'
+    }], { session });
+
+    transaction[0].status = 'completed';
+    await transaction[0].save({ session });
+
+    await session.commitTransaction();
+    session.endSession();
+
+    // Send email notification to user
+    await emailService.sendEmail({
+        to: fromAccountData.user.email,
+        subject: 'Transaction Completed',
+        text: `Your transaction of amount ${amount} to account ${toAccount} has been completed successfully.`
+    });
+    await emailService.sendEmail({
+        to: toAccountData.user.email,
+        subject: 'Transaction Received',
+        text: `You have received a transaction of amount ${amount} from account ${fromAccount}.`
+    });
+
+    return res.status(201).json({ message: 'Transaction completed successfully', transaction: transaction[0] });
+}
+
+module.exports = { createTransactionController };
