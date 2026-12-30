@@ -7,10 +7,8 @@ const mongoose = require('mongoose');
 const nodemailer = require('nodemailer');
 
 process.env.JWT_SECRET = 'test-only-value';
-mock.method(nodemailer, 'createTransport', () => ({
-    verify() {},
-    sendMail: async () => ({ messageId: 'test' })
-}));
+const sendMail = mock.fn(async () => ({ messageId: 'test' }));
+mock.method(nodemailer, 'createTransport', () => ({ verify() {}, sendMail }));
 
 const app = require('../src/app');
 const userModel = require('../src/Models/user.model');
@@ -35,6 +33,8 @@ before(async () => {
 after(() => server.close());
 
 beforeEach(() => {
+    sendMail.mock.resetCalls();
+    sendMail.mock.mockImplementation(async () => ({ messageId: 'test' }));
     mock.method(userModel, 'findById', async (id) =>
         [owner, stranger].find((user) => user._id.equals(id)) || null);
     mock.method(accountModel, 'findById', async ({ _id }) =>
@@ -77,4 +77,38 @@ test('the owner passes the ownership check and reaches the balance check', async
     const response = await transfer(owner, 101);
     assert.equal(response.status, 400);
     assert.match((await response.json()).message, /Insufficient balance/);
+});
+
+function allowTransfer() {
+    const commitTransaction = mock.fn(async () => {});
+    startSession.mock.mockImplementation(async () => ({
+        startTransaction() {},
+        commitTransaction,
+        endSession() {}
+    }));
+    mock.method(transactionModel, 'create', async ([data]) => {
+        const transaction = new transactionModel(data);
+        transaction.save = async () => transaction;
+        return [transaction];
+    });
+    mock.method(ledgerModel, 'create', async ([entry]) => [entry]);
+    return commitTransaction;
+}
+
+test('a finished transfer returns 201 and emails the sender and the receiver', async () => {
+    const commitTransaction = allowTransfer();
+    const response = await transfer(owner, 40);
+    assert.equal(response.status, 201);
+    assert.equal(commitTransaction.mock.callCount(), 1);
+    assert.deepEqual(
+        sendMail.mock.calls.map(({ arguments: [mail] }) => [mail.to, mail.subject]),
+        [[owner.email, 'Transaction Completed'], [stranger.email, 'Transaction Received']]
+    );
+});
+
+test('a transfer still returns 201 when the email cannot be sent', async () => {
+    allowTransfer();
+    sendMail.mock.mockImplementation(async () => { throw new Error('Mail server is down'); });
+    const response = await transfer(owner, 40);
+    assert.equal(response.status, 201);
 });
