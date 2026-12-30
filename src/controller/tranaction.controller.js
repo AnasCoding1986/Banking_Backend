@@ -68,46 +68,58 @@ async function createTransactionController(req, res) {
         return res.status(400).json({ message: 'From account or to account is not active' });
     }
 
-    // Derive sender balance from ledger
-    const senderBalance = await fromAccountData.getBalance();
-    if (senderBalance < amount) {
-        return res.status(400).json({ message: 'Insufficient balance in from account' });
-    }
-
     // Look up the receiver before any money moves, so an error here cannot follow a finished transfer
     const receiver = await userModel.findById(toAccountData.user);
 
-    // Create transaction with pending status
+    // The balance check and the ledger entries share one database transaction.
+    // Every transfer first updates the sender's account, so two transfers from the
+    // same account conflict: the second one runs again and sees the new balance.
+    let transaction = null;
     const session = await mongoose.startSession();
-    session.startTransaction();
+    try {
+        await session.withTransaction(async () => {
+            transaction = null;
+            await accountModel.updateOne({ _id: fromAccount }, { $inc: { transferCount: 1 } }, { session });
 
-    const transaction = await transactionModel.create([{
-        fromAccount,
-        toAccount,
-        amount,
-        idempotencyKey,
-        status: 'pending'
-    }], { session });
+            const senderBalance = await fromAccountData.getBalance(session);
+            if (senderBalance < amount) {
+                await session.abortTransaction();
+                return;
+            }
 
-    const debitLedgerEntry = await ledgerModel.create([{
-        account: fromAccount,
-        amount,
-        transaction: transaction[0]._id,
-        type: 'debit'
-    }], { session });
+            const [newTransaction] = await transactionModel.create([{
+                fromAccount,
+                toAccount,
+                amount,
+                idempotencyKey,
+                status: 'pending'
+            }], { session });
 
-    const creditLedgerEntry = await ledgerModel.create([{
-        account: toAccount,
-        amount,
-        transaction: transaction[0]._id,
-        type: 'credit'
-    }], { session });
+            await ledgerModel.create([{
+                account: fromAccount,
+                amount,
+                transaction: newTransaction._id,
+                type: 'debit'
+            }], { session });
 
-    transaction[0].status = 'completed';
-    await transaction[0].save({ session });
+            await ledgerModel.create([{
+                account: toAccount,
+                amount,
+                transaction: newTransaction._id,
+                type: 'credit'
+            }], { session });
 
-    await session.commitTransaction();
-    session.endSession();
+            newTransaction.status = 'completed';
+            await newTransaction.save({ session });
+            transaction = newTransaction;
+        });
+    } finally {
+        await session.endSession();
+    }
+
+    if (!transaction) {
+        return res.status(400).json({ message: 'Insufficient balance in from account' });
+    }
 
     // Email both people. sendEmail logs its own errors, so a mail failure does not fail the transfer
     await emailService.sendTransactionEmail(req.user.email, req.user.name, amount, toAccount);
@@ -115,7 +127,7 @@ async function createTransactionController(req, res) {
         await emailService.sendTransactionReceivedEmail(receiver.email, receiver.name, amount, fromAccount);
     }
 
-    return res.status(201).json({ message: 'Transaction completed successfully', transaction: transaction[0] });
+    return res.status(201).json({ message: 'Transaction completed successfully', transaction });
 }
 
 module.exports = { createTransactionController };
