@@ -35,6 +35,11 @@ async function createTransactionController(req, res) {
         return res.status(404).json({ message: 'From account or to account not found' });
     }
 
+    // Only the owner can send money from an account
+    if (!fromAccountData.user.equals(req.user._id)) {
+        return res.status(403).json({ message: 'You can only send money from your own account' });
+    }
+
     const isTransactionExist = await transactionModel.findOne({
         idempotencyKey: idempotencyKey
     });
