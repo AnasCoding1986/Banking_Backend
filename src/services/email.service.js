@@ -52,6 +52,13 @@ async function sendTransactionEmail(userEmail, name, amount, toAccount) {
     await sendEmail(userEmail, subject, text, html);
 }
 
+async function sendTransactionReceivedEmail(userEmail, name, amount, fromAccount) {
+    const subject = 'Transaction Received';
+    const text = `Hi ${name},\n\nYou have received a transaction of amount ${amount} from account ${fromAccount}.\n\nBest regards,\nThe Banking Team`;
+    const html = `<p>Hi ${name},</p><p>You have received a transaction of amount ${amount} from account ${fromAccount}.</p><p>Best regards,<br>The Banking Team</p>`;
+    await sendEmail(userEmail, subject, text, html);
+}
+
 async function sendtransactionFailedEmail(userEmail, name, amount, toAccount) {
     const subject = 'Transaction Failed';
     const text = `Hi ${name},\n\nUnfortunately, your transaction of amount ${amount} to account ${toAccount} has failed. Please try again later or contact support for assistance.\n\nBest regards,\nThe Banking Team`;
@@ -59,4 +66,4 @@ async function sendtransactionFailedEmail(userEmail, name, amount, toAccount) {
     await sendEmail(userEmail, subject, text, html);
 }
 
-module.exports = { sendRegistrationEmail, sendTransactionEmail, sendtransactionFailedEmail };
+module.exports = { sendRegistrationEmail, sendTransactionEmail, sendTransactionReceivedEmail, sendtransactionFailedEmail };

@@ -1,6 +1,7 @@
 const transactionModel = require('../Models/transaction.model');
 const ledgerModel = require('../Models/ledger.model');
 const accountModel = require('../Models/account.model');
+const userModel = require('../Models/user.model');
 const emailService = require('../services/email.service');
 const mongoose = require('mongoose');
 
@@ -73,6 +74,9 @@ async function createTransactionController(req, res) {
         return res.status(400).json({ message: 'Insufficient balance in from account' });
     }
 
+    // Look up the receiver before any money moves, so an error here cannot follow a finished transfer
+    const receiver = await userModel.findById(toAccountData.user);
+
     // Create transaction with pending status
     const session = await mongoose.startSession();
     session.startTransaction();
@@ -105,17 +109,11 @@ async function createTransactionController(req, res) {
     await session.commitTransaction();
     session.endSession();
 
-    // Send email notification to user
-    await emailService.sendEmail({
-        to: fromAccountData.user.email,
-        subject: 'Transaction Completed',
-        text: `Your transaction of amount ${amount} to account ${toAccount} has been completed successfully.`
-    });
-    await emailService.sendEmail({
-        to: toAccountData.user.email,
-        subject: 'Transaction Received',
-        text: `You have received a transaction of amount ${amount} from account ${fromAccount}.`
-    });
+    // Email both people. sendEmail logs its own errors, so a mail failure does not fail the transfer
+    await emailService.sendTransactionEmail(req.user.email, req.user.name, amount, toAccount);
+    if (receiver) {
+        await emailService.sendTransactionReceivedEmail(receiver.email, receiver.name, amount, fromAccount);
+    }
 
     return res.status(201).json({ message: 'Transaction completed successfully', transaction: transaction[0] });
 }
