@@ -21,13 +21,18 @@ const accountSchema = new mongoose.Schema(
       required: [true, "Currency is required"],
       default: "USD",
     },
+    // Raised by every transfer out, so transfers from one account cannot overlap
+    transferCount: {
+      type: Number,
+      default: 0,
+    },
   },
   { timestamps: true },
 );
 
 accountSchema.index({ user: 1 }, { status: 1 });
 
-accountSchema.methods.getBalance = async function () {
+accountSchema.methods.getBalance = async function (session) {
   const getBalance = await ledgerModel.aggregate([
     { $match: { account: this._id } },
     {
@@ -51,7 +56,7 @@ accountSchema.methods.getBalance = async function () {
         balance: { $subtract: ["$totalCredits", "$totalDebits"] },
       },
     },
-  ]);
+  ], { session });
   if (getBalance.length > 0) {
     return getBalance[0].balance;
   } else {
