@@ -65,7 +65,7 @@ The API is at `http://localhost:3000`.
 npm test
 ```
 
-There are 6 tests. Five need no database. They cover account ownership, reused keys, the balance check and emails. The sixth sends five transfers at once to a real MongoDB and checks that the account cannot overspend. It is skipped unless you set `TEST_MONGODB_URI`:
+There are 13 tests. Twelve need no database. They cover account ownership, reused keys, the balance check, bad input and emails. The other one sends five transfers at once to a real MongoDB and checks that the account cannot overspend. It is skipped unless you set `TEST_MONGODB_URI`:
 
 ```sh
 TEST_MONGODB_URI='mongodb://127.0.0.1:27017/?replicaSet=rs0' npm test
@@ -77,8 +77,6 @@ It creates its own database and drops it at the end.
 
 - There is no way to add money through the API. A new account starts at 0, so a first credit must be put in the ledger by hand.
 - There is no route to list accounts, see a balance or see past transfers.
-- Some bad input, such as a negative amount, a wrong account id or a short password, is refused with a 500 error instead of a clear 400 message.
-- If the same key is sent several times at the same moment, the money moves once, but the other requests get a 500 error.
 - Amounts are stored as ordinary decimal numbers, so very small rounding errors are possible.
 - There is no limit on login attempts.
 - The tests replace the mail service, so sending through a real Gmail account is not tested.

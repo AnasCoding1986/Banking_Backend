@@ -46,7 +46,7 @@ beforeEach(() => {
     });
 });
 
-function transfer(user, amount) {
+function transfer(user, amount, changes = {}) {
     const token = jwt.sign({ id: user._id }, process.env.JWT_SECRET);
     return fetch(`http://127.0.0.1:${server.address().port}/api/transactions`, {
         method: 'POST',
@@ -55,7 +55,8 @@ function transfer(user, amount) {
             fromAccount: ownerAccount._id,
             toAccount: strangerAccount._id,
             amount,
-            idempotencyKey: 'key-1'
+            idempotencyKey: 'key-1',
+            ...changes
         })
     });
 }
@@ -116,4 +117,39 @@ test('a transfer still returns 201 when the email cannot be sent', async () => {
     sendMail.mock.mockImplementation(async () => { throw new Error('Mail server is down'); });
     const response = await transfer(owner, 40);
     assert.equal(response.status, 201);
+});
+
+test("a key used by another account's transfer does not reveal that transfer", async () => {
+    findTransaction.mock.mockImplementation(async () => new transactionModel({
+        fromAccount: ownerAccount._id, toAccount: strangerAccount._id, amount: 40, status: 'completed'
+    }));
+    const response = await transfer(stranger, 5, {
+        fromAccount: strangerAccount._id, toAccount: ownerAccount._id
+    });
+    assert.equal(response.status, 409);
+    assert.equal((await response.json()).transaction, undefined);
+});
+
+test('bad transfer input gets a 400 and never reaches the database', async () => {
+    const badInput = [
+        { idempotencyKey: { $ne: null } },
+        { amount: -5 },
+        { amount: '5' },
+        { fromAccount: 'nope' },
+        { toAccount: { $ne: null } }
+    ];
+    for (const changes of badInput) {
+        const response = await transfer(owner, 5, changes);
+        assert.equal(response.status, 400, JSON.stringify(changes));
+        assert.equal(typeof (await response.json()).message, 'string');
+    }
+    assert.equal(accountModel.findById.mock.callCount(), 0);
+    assert.equal(findTransaction.mock.callCount(), 0);
+});
+
+test('an unexpected error gets a 500 without internal details', async () => {
+    startSession.mock.mockImplementation(async () => { throw new Error('secret detail'); });
+    const response = await transfer(owner, 5);
+    assert.equal(response.status, 500);
+    assert.deepEqual(await response.json(), { message: 'Something went wrong' });
 });

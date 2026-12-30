@@ -22,9 +22,19 @@ create a new transaction
 */
 
 async function createTransactionController(req, res) {
-    const { fromAccount, toAccount, amount, idempotencyKey } = req.body;
+    const { fromAccount, toAccount, amount, idempotencyKey } = req.body || {};
     if (!fromAccount || !toAccount || !amount || !idempotencyKey) {
         return res.status(400).json({ message: 'From account, to account, amount, and idempotency key are required' });
+    }
+    if (![fromAccount, toAccount].every((id) => typeof id === 'string' && mongoose.isValidObjectId(id))) {
+        return res.status(400).json({ message: 'From account and to account must be valid account ids' });
+    }
+    if (typeof amount !== 'number' || amount < 0.01) {
+        return res.status(400).json({ message: 'Amount must be a number of at least 0.01' });
+    }
+    // An object here could carry a MongoDB operator such as $ne and match someone else's transfer
+    if (typeof idempotencyKey !== 'string') {
+        return res.status(400).json({ message: 'Idempotency key must be text' });
     }
     const fromAccountData = await accountModel.findById({
         _id: fromAccount
@@ -44,6 +54,11 @@ async function createTransactionController(req, res) {
     const isTransactionExist = await transactionModel.findOne({
         idempotencyKey: idempotencyKey
     });
+
+    // A key that belongs to another account's transfer must not reveal that transfer
+    if (isTransactionExist && !isTransactionExist.fromAccount.equals(fromAccountData._id)) {
+        return res.status(409).json({ message: 'This idempotency key is already used' });
+    }
 
     if (isTransactionExist) {
         if (isTransactionExist.status === 'pending') {
