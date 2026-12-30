@@ -3,9 +3,13 @@ const jwt = require('jsonwebtoken');
 const emailServices = require('../services/email.service');
 
 async function userRegisterController(req, res) {
-    const { email, name, password } = req.body;
+    const { email, name, password } = req.body || {};
     if (!email || !name || !password) {
         return res.status(400).json({ message: 'Email, name, and password are required' });
+    }
+    // An object here could carry a MongoDB operator such as $ne
+    if ([email, name, password].some((value) => typeof value !== 'string')) {
+        return res.status(400).json({ message: 'Email, name, and password must be text' });
     }
 
     const isUserExist = await userModel.findOne({ 
@@ -39,10 +43,13 @@ async function userRegisterController(req, res) {
 }
 
 async function userLoginController(req, res) {
-    const { email, password } = req.body;
+    const { email, password } = req.body || {};
 
     if (!email || !password) {
         return res.status(400).json({ message: 'Email and password are required' });
+    }
+    if (typeof email !== 'string' || typeof password !== 'string') {
+        return res.status(400).json({ message: 'Email and password must be text' });
     }
 
     const user = await userModel.findOne({ email }).select("+password");
