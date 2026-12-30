@@ -74,32 +74,37 @@ test("a user cannot read someone else's transfer by reusing its key", async () =
 });
 
 test('the owner passes the ownership check and reaches the balance check', async () => {
+    const session = allowTransfer();
     const response = await transfer(owner, 101);
     assert.equal(response.status, 400);
+    assert.equal(session.abortTransaction.mock.callCount(), 1);
+    assert.equal(ledgerModel.create.mock.callCount(), 0);
     assert.match((await response.json()).message, /Insufficient balance/);
 });
 
 function allowTransfer() {
-    const commitTransaction = mock.fn(async () => {});
-    startSession.mock.mockImplementation(async () => ({
-        startTransaction() {},
-        commitTransaction,
-        endSession() {}
-    }));
+    const session = {
+        withTransaction: mock.fn(async (work) => work()),
+        abortTransaction: mock.fn(async () => {}),
+        endSession: mock.fn(async () => {})
+    };
+    startSession.mock.mockImplementation(async () => session);
+    mock.method(accountModel, 'updateOne', async () => ({ modifiedCount: 1 }));
     mock.method(transactionModel, 'create', async ([data]) => {
         const transaction = new transactionModel(data);
         transaction.save = async () => transaction;
         return [transaction];
     });
     mock.method(ledgerModel, 'create', async ([entry]) => [entry]);
-    return commitTransaction;
+    return session;
 }
 
 test('a finished transfer returns 201 and emails the sender and the receiver', async () => {
-    const commitTransaction = allowTransfer();
+    const session = allowTransfer();
     const response = await transfer(owner, 40);
     assert.equal(response.status, 201);
-    assert.equal(commitTransaction.mock.callCount(), 1);
+    assert.equal(session.withTransaction.mock.callCount(), 1);
+    assert.equal(ledgerModel.create.mock.callCount(), 2);
     assert.deepEqual(
         sendMail.mock.calls.map(({ arguments: [mail] }) => [mail.to, mail.subject]),
         [[owner.email, 'Transaction Completed'], [stranger.email, 'Transaction Received']]
